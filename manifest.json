@@ -1,0 +1,21 @@
+{
+  "name": "Claude for Figma (Console MCP tools)",
+  "id": "claude-figma-console-chat",
+  "api": "1.0.0",
+  "main": "dist/code.js",
+  "ui": "dist/ui.html",
+  "editorType": ["figma", "figjam", "slides", "dev"],
+  "capabilities": ["inspect"],
+  "enablePrivatePluginApi": true,
+  "permissions": ["teamlibrary"],
+  "documentAccess": "dynamic-page",
+  "networkAccess": {
+    "allowedDomains": [
+      "https://api.anthropic.com",
+      "https://api.figma.com",
+      "https://www.figma.com",
+      "https://figma-alpha-api.s3.us-west-2.amazonaws.com"
+    ],
+    "reasoning": "Calls the Claude API (api.anthropic.com) for the chat, and the Figma REST API (api.figma.com) for tools that read comments, versions, libraries and published components with a personal access token."
+  }
+}

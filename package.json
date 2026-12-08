@@ -1,0 +1,32 @@
+{
+  "name": "figma-claude-chat",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Figma plugin: chat with Claude right inside Figma, with every Figma Console MCP tool running through the Plugin API.",
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "watch": "node scripts/build.mjs --watch",
+    "typecheck": "node scripts/build.mjs && tsc --noEmit -p tsconfig.json",
+    "test": "node scripts/build.mjs && node test/e2e.mjs",
+    "list-tools": "node scripts/build.mjs --list-tools"
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "@figma/plugin-typings": "^1.143.0",
+    "@types/jsdom": "^30.0.0",
+    "@types/node": "^22.20.7",
+    "@types/ws": "^8.18.2",
+    "esbuild": "^0.28.2",
+    "pino": "^9.14.0",
+    "typescript": "^5.9.3"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.18.0",
+    "@dagrejs/dagre": "^3.1.4",
+    "@modelcontextprotocol/ext-apps": "^2.0.4",
+    "@modelcontextprotocol/server": "^2.4.0",
+    "axe-core": "^4.14.1",
+    "zod": "^4.6.7"
+  }
+}
