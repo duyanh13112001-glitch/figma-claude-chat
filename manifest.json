@@ -4,18 +4,29 @@
   "api": "1.0.0",
   "main": "dist/code.js",
   "ui": "dist/ui.html",
-  "editorType": ["figma", "figjam", "slides", "dev"],
-  "capabilities": ["inspect"],
+  "editorType": [
+    "figma",
+    "figjam",
+    "slides",
+    "dev"
+  ],
+  "capabilities": [
+    "inspect"
+  ],
   "enablePrivatePluginApi": true,
-  "permissions": ["teamlibrary"],
+  "permissions": [
+    "teamlibrary"
+  ],
   "documentAccess": "dynamic-page",
   "networkAccess": {
     "allowedDomains": [
-      "https://api.anthropic.com",
       "https://api.figma.com",
       "https://www.figma.com",
       "https://figma-alpha-api.s3.us-west-2.amazonaws.com"
     ],
-    "reasoning": "Calls the Claude API (api.anthropic.com) for the chat, and the Figma REST API (api.figma.com) for tools that read comments, versions, libraries and published components with a personal access token."
+    "devAllowedDomains": [
+      "ws://localhost:3923"
+    ],
+    "reasoning": "Connects to a local bridge (ws://localhost:3923) that runs Claude Code on this computer, and to the Figma REST API for tools that read comments, versions and libraries with a personal access token."
   }
 }

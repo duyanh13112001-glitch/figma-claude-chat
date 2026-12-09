@@ -96,3 +96,10 @@ a { color: var(--brand); }
 .tdesc p { margin: 2px 0 6px 12px; color: var(--fg2); white-space: pre-wrap; }
 .notported { padding-left: 16px; margin: 0; color: var(--fg2); }
 .notported li { margin-bottom: 4px; }
+
+/* bridge status */
+.bridge-dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#d9534f;margin-right:6px;vertical-align:middle}
+.bridge-dot.on{background:#2fa84f}
+.banner{background:#fff4e5;color:#7a4b00;border-bottom:1px solid #f0d3a8;padding:8px 10px;font-size:11px;line-height:1.45}
+.banner code{background:rgba(0,0,0,.06);padding:0 3px;border-radius:3px}
+.msg.user .ctx{display:block;font-size:10px;opacity:.7;margin-top:4px}
