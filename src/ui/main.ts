@@ -2,6 +2,8 @@ import { BridgeState } from "./bridge-state.js";
 import { createToolHost, type ToolResult } from "./tool-host.js";
 import { BridgeConnection, type ChatEvent, type BridgeSettings } from "./bridge-connection.js";
 import { renderMarkdown, escapeHtml } from "./markdown.js";
+import { UsageMeter } from "./usage-meter.js";
+import { readAttachment, type Attachment, ACCEPT, MAX_TOTAL_BYTES, formatBytes } from "./attachments.js";
 
 declare global {
 	interface Window {
@@ -32,6 +34,7 @@ const DEFAULT_SETTINGS: BridgeSettings & { figmaToken: string } = {
 	model: "",
 	effort: "high",
 	showThinking: false,
+	skills: true,
 };
 
 let settings = { ...DEFAULT_SETTINGS };
@@ -87,7 +90,7 @@ const bridge = new BridgeConnection(
 	(e) => onEvent(e),
 	(connected) => renderBridgeStatus(connected),
 );
-const bridgeSettings = (): BridgeSettings => ({ model: settings.model, effort: settings.effort, showThinking: settings.showThinking });
+const bridgeSettings = (): BridgeSettings => ({ model: settings.model, effort: settings.effort, showThinking: settings.showThinking, skills: settings.skills });
 // Handy from the plugin DevTools console (Plugins › Development › Show/Hide console).
 (window as any).__claudeTools = tools;
 
@@ -105,11 +108,16 @@ app.innerHTML = `
   </div>
 </header>
 <div id="bridge-banner" class="banner hidden"></div>
+<div id="usage" class="usage hidden"></div>
 <main id="log" class="log"></main>
 <footer class="composer">
   <div id="attachments" class="attachments"></div>
+  <div id="skill-picker" class="skill-picker hidden"></div>
   <textarea id="input" rows="3" placeholder="Chọn layer trên canvas rồi nhờ Claude sửa… (Enter để gửi, Shift+Enter xuống dòng)"></textarea>
   <div class="composer-row">
+    <button class="icon" id="btn-attach" title="Gán tệp: ảnh, PDF, file chữ/code (hoặc kéo thả, dán)">📎</button>
+    <button class="icon" id="btn-skill" title="Gán skill của Claude Code">✦</button>
+    <input type="file" id="file-input" multiple accept="${ACCEPT}" hidden>
     <span id="status" class="status"></span>
     <button id="btn-send" class="primary">Gửi</button>
   </div>
@@ -122,7 +130,25 @@ const input = $<HTMLTextAreaElement>("#input");
 const sendBtn = $<HTMLButtonElement>("#btn-send");
 const statusEl = $("#status");
 const panel = $("#panel");
-let pendingImages: Array<{ data: string; mediaType: string }> = [];
+let pendingFiles: Attachment[] = [];
+let pendingSkills: string[] = [];
+let availableSkills: Array<{ name: string; description: string }> = [];
+let blockedInfo: { label: string; resetsAt: number | null } | null = null;
+
+const usageMeter = new UsageMeter(
+	$("#usage"),
+	() => bridge.requestUsage(),
+	(b) => {
+		blockedInfo = b;
+		updateSendState();
+	},
+);
+
+function updateSendState() {
+	const blocked = !!blockedInfo && !bridge.busy;
+	sendBtn.disabled = blocked;
+	sendBtn.title = blocked ? "Đã hết giới hạn của gói, chờ đến giờ reset" : "";
+}
 
 function renderSelection() {
 	const el = $("#sel");
@@ -151,11 +177,17 @@ function scrollDown() {
 	log.scrollTop = log.scrollHeight;
 }
 
-function addUserBubble(text: string, images: Array<{ data: string; mediaType: string }>, selectionLabel: string) {
+function addUserBubble(text: string, files: Attachment[], skills: string[], selectionLabel: string) {
 	const div = document.createElement("div");
 	div.className = "msg user";
 	div.innerHTML =
-		images.map((i) => `<img class="thumb" src="data:${i.mediaType};base64,${i.data}">`).join("") +
+		files.filter((f) => f.kind === "image").map((i) => `<img class="thumb" src="data:${i.mediaType};base64,${i.data}">`).join("") +
+		(files.some((f) => f.kind !== "image") || skills.length
+			? `<div class="chips">${skills.map((k) => `<span class="chip skill">✦ ${escapeHtml(k)}</span>`).join("")}${files
+					.filter((f) => f.kind !== "image")
+					.map((f) => `<span class="chip file">${f.kind === "pdf" ? "📕" : "📄"} ${escapeHtml(f.name)}</span>`)
+					.join("")}</div>`
+			: "") +
 		(selectionLabel ? `<div class="ctx">◆ ${escapeHtml(selectionLabel)}</div>` : "") +
 		`<div>${escapeHtml(text).replace(/\n/g, "<br>")}</div>`;
 	log.appendChild(div);
@@ -278,6 +310,16 @@ function onEvent(e: ChatEvent) {
 		case "session":
 			statusEl.title = `Model: ${e.model}`;
 			break;
+		case "usage":
+			usageMeter.update(e);
+			break;
+		case "rate_limit":
+			usageMeter.rateLimit(e.info);
+			break;
+		case "skills":
+			availableSkills = e.skills;
+			if (!picker.classList.contains("hidden")) renderPicker((picker.querySelector(".sp-filter") as HTMLInputElement)?.value ?? "");
+			break;
 		case "notice":
 			addNotice(e.level, e.text);
 			break;
@@ -328,6 +370,7 @@ function fillToolOutput(el: HTMLElement, result: ToolResult) {
 function setBusy(busy: boolean) {
 	sendBtn.textContent = busy ? "Dừng" : "Gửi";
 	sendBtn.classList.toggle("stop", busy);
+	updateSendState();
 	if (busy) statusEl.textContent = "Claude đang làm…";
 }
 
@@ -355,22 +398,28 @@ function send() {
 		return;
 	}
 	const text = input.value.trim();
-	if (!text && pendingImages.length === 0) return;
+	if (!text && pendingFiles.length === 0) return;
+	if (blockedInfo) {
+		addNotice("warn", `Đã hết ${blockedInfo.label}. Chờ đến giờ reset rồi gửi lại.`);
+		return;
+	}
 	if (!bridge.connected) {
 		addNotice("error", "Chưa nối được với cầu nối Claude Code trên máy. Xem hướng dẫn ở dải màu phía trên.");
 		return;
 	}
 	if (log.querySelector(".welcome")) log.innerHTML = "";
-	const imgs = pendingImages;
+	const files = pendingFiles;
+	const skills = pendingSkills;
 	const ctx = contextNote();
-	if (!bridge.chat(`${ctx.note}\n\n${text || "(xem ảnh)"}`, imgs)) {
+	if (!bridge.chat(`${ctx.note}\n\n${text || "(xem tệp đính kèm)"}`, files, skills)) {
 		addNotice("error", "Không gửi được tin nhắn tới cầu nối.");
 		return;
 	}
-	pendingImages = [];
+	pendingFiles = [];
+	pendingSkills = [];
 	renderAttachments();
 	input.value = "";
-	addUserBubble(text, imgs, ctx.label);
+	addUserBubble(text, files, skills, ctx.label);
 	current = null;
 	setBusy(true);
 }
@@ -382,34 +431,118 @@ input.addEventListener("keydown", (e) => {
 		send();
 	}
 });
-input.addEventListener("paste", (e) => {
-	const items = e.clipboardData?.items ?? [];
-	for (const item of Array.from(items)) {
-		if (item.type.startsWith("image/")) {
-			const file = item.getAsFile();
-			if (!file) continue;
-			e.preventDefault();
-			const reader = new FileReader();
-			reader.onload = () => {
-				const url = String(reader.result);
-				pendingImages.push({ data: url.split(",")[1], mediaType: file.type });
-				renderAttachments();
-			};
-			reader.readAsDataURL(file);
+async function addFiles(list: Iterable<File>) {
+	for (const file of list) {
+		const total = pendingFiles.reduce((n, f) => n + f.size, 0);
+		if (total + file.size > MAX_TOTAL_BYTES) {
+			addNotice("warn", `Tổng tệp đính kèm tối đa ${formatBytes(MAX_TOTAL_BYTES)}: bỏ qua ${file.name}.`);
+			continue;
 		}
+		const res = await readAttachment(file);
+		if ("error" in res) addNotice("warn", res.error);
+		else pendingFiles.push(res);
 	}
+	renderAttachments();
+}
+
+input.addEventListener("paste", (e) => {
+	const files = Array.from(e.clipboardData?.files ?? []);
+	if (!files.length) return;
+	e.preventDefault();
+	addFiles(files);
+});
+const fileInput = $<HTMLInputElement>("#file-input");
+$("#btn-attach").addEventListener("click", () => fileInput.click());
+fileInput.addEventListener("change", () => {
+	addFiles(Array.from(fileInput.files ?? []));
+	fileInput.value = "";
+});
+document.addEventListener("dragover", (e) => {
+	e.preventDefault();
+	document.body.classList.add("dragging");
+});
+document.addEventListener("dragleave", (e) => {
+	if (!e.relatedTarget) document.body.classList.remove("dragging");
+});
+document.addEventListener("drop", (e) => {
+	e.preventDefault();
+	document.body.classList.remove("dragging");
+	if (e.dataTransfer?.files?.length) addFiles(Array.from(e.dataTransfer.files));
 });
 
 function renderAttachments() {
 	const el = $("#attachments");
-	el.innerHTML = pendingImages.map((i, n) => `<span class="att"><img src="data:${i.mediaType};base64,${i.data}"><button data-n="${n}">×</button></span>`).join("");
-	el.querySelectorAll("button").forEach((b) =>
+	const skillChips = pendingSkills.map((k, n) => `<span class="chip skill" title="Skill">✦ ${escapeHtml(k)}<button data-skill="${n}" title="Bỏ">×</button></span>`);
+	const fileChips = pendingFiles.map((f, n) =>
+		f.kind === "image"
+			? `<span class="att"><img src="data:${f.mediaType};base64,${f.data}" title="${escapeHtml(f.name)}"><button data-file="${n}" title="Bỏ">×</button></span>`
+			: `<span class="chip file" title="${escapeHtml(f.name)} · ${formatBytes(f.size)}">${f.kind === "pdf" ? "📕" : "📄"} ${escapeHtml(f.name)}<button data-file="${n}" title="Bỏ">×</button></span>`,
+	);
+	el.innerHTML = [...skillChips, ...fileChips].join("");
+	el.querySelectorAll<HTMLButtonElement>("button[data-file]").forEach((b) =>
 		b.addEventListener("click", () => {
-			pendingImages.splice(Number(b.dataset.n), 1);
+			pendingFiles.splice(Number(b.dataset.file), 1);
+			renderAttachments();
+		}),
+	);
+	el.querySelectorAll<HTMLButtonElement>("button[data-skill]").forEach((b) =>
+		b.addEventListener("click", () => {
+			pendingSkills.splice(Number(b.dataset.skill), 1);
 			renderAttachments();
 		}),
 	);
 }
+
+// ------------------------------------------------------------------ skill picker
+const picker = $("#skill-picker");
+function renderPicker(filter = "") {
+	const f = filter.toLowerCase();
+	const list = availableSkills.filter((k) => !f || k.name.toLowerCase().includes(f) || k.description.toLowerCase().includes(f));
+	const body = !settings.skills
+		? `<div class="sp-empty">Skill đang tắt. Bật trong ⚙ Cài đặt.</div>`
+		: !bridge.connected
+			? `<div class="sp-empty">Chưa nối với Claude Code.</div>`
+			: !availableSkills.length
+				? `<div class="sp-empty">Chưa thấy skill nào trong Claude Code của bạn. Skill nằm ở <code>~/.claude/skills</code> hoặc trong plugin đã cài.</div>`
+				: list.length
+					? list
+							.slice(0, 80)
+							.map(
+								(k) =>
+									`<button class="sp-item ${pendingSkills.includes(k.name) ? "on" : ""}" data-name="${escapeHtml(k.name)}"><b>✦ ${escapeHtml(k.name)}</b><span>${escapeHtml(k.description.slice(0, 140))}</span></button>`,
+							)
+							.join("")
+					: `<div class="sp-empty">Không có skill khớp “${escapeHtml(filter)}”.</div>`;
+	picker.querySelector(".sp-list")!.innerHTML = body;
+	picker.querySelectorAll<HTMLButtonElement>(".sp-item").forEach((b) =>
+		b.addEventListener("click", () => {
+			const name = b.dataset.name!;
+			const i = pendingSkills.indexOf(name);
+			if (i >= 0) pendingSkills.splice(i, 1);
+			else pendingSkills.push(name);
+			renderAttachments();
+			renderPicker((picker.querySelector(".sp-filter") as HTMLInputElement).value);
+		}),
+	);
+}
+function togglePicker(show = picker.classList.contains("hidden")) {
+	if (!show) {
+		picker.classList.add("hidden");
+		return;
+	}
+	picker.classList.remove("hidden");
+	picker.innerHTML = `<div class="sp-head"><input class="sp-filter" placeholder="Tìm skill…"><button class="icon sp-close" title="Đóng">✕</button></div><div class="sp-list"></div>`;
+	const filter = picker.querySelector(".sp-filter") as HTMLInputElement;
+	filter.addEventListener("input", () => renderPicker(filter.value));
+	filter.addEventListener("keydown", (e) => {
+		if (e.key === "Escape") togglePicker(false);
+	});
+	picker.querySelector(".sp-close")!.addEventListener("click", () => togglePicker(false));
+	renderPicker();
+	filter.focus();
+	bridge.requestSkills();
+}
+$("#btn-skill").addEventListener("click", () => togglePicker());
 
 $("#btn-new").addEventListener("click", () => {
 	bridge.newChat();
@@ -452,6 +585,7 @@ function openSettings() {
     <small>Cao hơn: cẩn thận hơn nhưng chậm hơn và tốn hạn mức hơn.</small>
   </label>
   <label class="row"><input type="checkbox" id="s-think" ${settings.showThinking ? "checked" : ""}> Hiện tóm tắt suy nghĩ của Claude</label>
+  <label class="row"><input type="checkbox" id="s-skills" ${settings.skills ? "checked" : ""}> Cho Claude dùng skill đã cài trong Claude Code (nút ✦)</label>
   <label>Figma personal access token (không bắt buộc)
     <input type="password" id="s-figma" placeholder="figd_…" value="${escapeHtml(settings.figmaToken)}" autocomplete="off">
     <small>Chỉ cần cho tool đọc Figma REST API: comment, lịch sử version, thư viện đã publish, analytics. Tạo trong Figma › Settings › Security.</small>
@@ -467,6 +601,7 @@ function openSettings() {
 			model,
 			effort: $<HTMLSelectElement>("#s-effort").value as BridgeSettings["effort"],
 			showThinking: $<HTMLInputElement>("#s-think").checked,
+			skills: $<HTMLInputElement>("#s-skills").checked,
 		};
 		await chatCall("CHAT_SAVE_SETTINGS", { settings });
 		bridge.updateSettings(bridgeSettings());

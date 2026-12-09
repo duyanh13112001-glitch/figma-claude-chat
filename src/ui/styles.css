@@ -103,3 +103,45 @@ a { color: var(--brand); }
 .banner{background:#fff4e5;color:#7a4b00;border-bottom:1px solid #f0d3a8;padding:8px 10px;font-size:11px;line-height:1.45}
 .banner code{background:rgba(0,0,0,.06);padding:0 3px;border-radius:3px}
 .msg.user .ctx{display:block;font-size:10px;opacity:.7;margin-top:4px}
+
+/* plan usage meter */
+.usage { border-bottom: 1px solid var(--border); font-size: 11px; color: var(--fg2); }
+.usage-summary { display: flex; align-items: center; gap: 10px; padding: 5px 10px; cursor: pointer; user-select: none; }
+.usage-summary:hover { background: var(--bg2); }
+.u-item { display: inline-flex; align-items: center; gap: 5px; }
+.u-item b { color: var(--fg); font-weight: 600; font-variant-numeric: tabular-nums; }
+.u-reset { margin-left: auto; white-space: nowrap; }
+.u-caret { color: var(--fg2); }
+.meter { display: inline-block; width: 48px; height: 5px; border-radius: 3px; background: var(--bg3); overflow: hidden; vertical-align: middle; }
+.meter.wide { display: block; width: 100%; height: 6px; margin: 3px 0 2px; }
+.meter > span { display: block; height: 100%; border-radius: 3px; background: var(--ok); transition: width .3s; }
+.meter.warn > span { background: #f2a33a; }
+.meter.crit > span { background: var(--danger); }
+.usage-alert { margin: 0 10px 6px; padding: 5px 8px; border-radius: 6px; line-height: 1.4; }
+.usage-alert.warn { background: #fff4e5; color: #7a4b00; }
+.usage-alert.crit { background: #fdecea; color: #a1260d; }
+.usage-detail { padding: 2px 10px 8px; display: flex; flex-direction: column; gap: 8px; }
+.u-row-head { display: flex; justify-content: space-between; color: var(--fg); }
+.u-sub { font-size: 10px; color: var(--fg2); }
+.u-foot { display: flex; justify-content: space-between; align-items: center; }
+button.link { border: 0; background: none; color: var(--brand); padding: 0; font-size: 11px; }
+button.primary:disabled { opacity: .45; cursor: not-allowed; }
+
+/* attached skills and files */
+.chip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 2px 4px 2px 8px; border-radius: 12px; border: 1px solid var(--border); background: var(--bg2); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chip.skill { background: #f6ede9; border-color: #ecd2c6; color: #8a3f22; }
+.chip button { border: 0; background: none; padding: 0 3px; font-size: 12px; line-height: 1; color: inherit; opacity: .7; }
+.chip button:hover { opacity: 1; }
+.msg.user .chips { display: flex; gap: 4px; flex-wrap: wrap; margin-bottom: 4px; }
+.msg.user .chips .chip { padding-right: 8px; }
+.skill-picker { border: 1px solid var(--border); border-radius: 8px; background: var(--bg); max-height: 240px; display: flex; flex-direction: column; overflow: hidden; }
+.sp-head { display: flex; gap: 4px; padding: 6px; border-bottom: 1px solid var(--border); }
+.sp-filter { flex: 1; font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; outline: none; }
+.sp-list { overflow-y: auto; padding: 4px; }
+.sp-item { display: flex; flex-direction: column; align-items: flex-start; width: 100%; text-align: left; border: 0; padding: 5px 8px; border-radius: 6px; background: none; }
+.sp-item:hover { background: var(--bg2); }
+.sp-item.on { background: #f6ede9; }
+.sp-item b { font-weight: 600; }
+.sp-item span { color: var(--fg2); font-size: 11px; }
+.sp-empty { padding: 8px; color: var(--fg2); font-size: 11px; }
+body.dragging .composer { outline: 2px dashed var(--brand); outline-offset: -4px; }

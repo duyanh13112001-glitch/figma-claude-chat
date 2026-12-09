@@ -35,7 +35,7 @@ function createInputQueue() {
 	};
 }
 
-function systemPrompt(file) {
+function systemPrompt(file, useSkills) {
 	return `You are Claude, working inside a Figma plugin that the user opened in their Figma file. The user chats with you in a panel on the Figma canvas and watches you edit the file live.
 
 Your tools are the Figma Console MCP tool set (the mcp__figma__* tools), running directly in the plugin through the Figma Plugin API:
@@ -43,7 +43,9 @@ Your tools are the Figma Console MCP tool set (the mcp__figma__* tools), running
 - "FIGMA_ACCESS_TOKEN" means the Figma personal access token the user can add in the plugin's Settings. Tools that call the Figma REST API (comments, versions, published libraries, analytics) need it; if one fails for that reason, tell the user to add it in Settings.
 - The plugin lives in one file, so tools that switch or list files only see this file. fileKey parameters can be left out.
 - If you don't see a tool you need, search for it with ToolSearch (for example "variables collection", "auto layout", "annotations", "component properties", "comments", "slides", "sticky"). figma_execute runs arbitrary Plugin API JavaScript when no tool fits.
-- You have no file system or shell here: everything happens in Figma.
+- You have no shell here and cannot change files on disk: everything happens in Figma.${useSkills ? `
+- Skills installed in the user's Claude Code are available through the Skill tool. When the user attaches a skill to a message ("Dùng skill: ..."), load it with the Skill tool first and follow it, using the Figma tools for anything it asks you to do in Figma. Read, Glob and Grep are available only so you can read a skill's own reference files.` : ""}
+- Files the user attaches (images, PDFs, text) arrive in their message; use them as references for the design work.
 
 How to work:
 - Each user message starts with a <figma_context> block: the current page and the layers the user has selected. "This", "it", "the frame" usually mean the selection. Work on the selection instead of asking the user to describe it.
@@ -73,7 +75,7 @@ const ERROR_TEXT = {
 export function createSession({ send, log, workDir, version, queryFn = sdkQuery }) {
 	let tools = [];
 	let file = null;
-	let settings = { model: "", effort: "high", showThinking: false };
+	let settings = { model: "", effort: "high", showThinking: false, skills: true };
 	let q = null;
 	let input = null;
 	let sessionId = null;
@@ -107,9 +109,39 @@ export function createSession({ send, log, workDir, version, queryFn = sdkQuery 
 	}
 
 	let turnDone = true;
+	// /usage runs locally in Claude Code (no model call) and returns the plan's meters.
+	let probe = null;
+	let probeWanted = false;
+	let lastRateLimit = null;
+	let chatQueued = false;
+
+	function requestUsage() {
+		if (probe) return;
+		if (!turnDone) {
+			probeWanted = true;
+			return;
+		}
+		if (!q && !start()) return;
+		probeWanted = false;
+		probe = { report: null, timer: setTimeout(() => endProbe(), 20000) };
+		turnDone = false;
+		input.push({ type: "user", message: { role: "user", content: "/usage" }, parent_tool_use_id: null, session_id: sessionId ?? "" });
+	}
+
+	function endProbe() {
+		if (!probe) return;
+		clearTimeout(probe.timer);
+		const report = probe.report;
+		probe = null;
+		// A chat sent while /usage ran is queued behind it and still running.
+		if (!chatQueued) turnDone = true;
+		chatQueued = false;
+		send({ type: "usage", limits: report?.rate_limits?.limits ?? null, extra: report?.rate_limits?.extra_usage ?? null, rateLimit: lastRateLimit, at: Date.now() });
+	}
 
 	function start() {
 		input = createInputQueue();
+		const useSkills = settings.skills !== false;
 		const env = { ...process.env, CLAUDE_AGENT_SDK_CLIENT_APP: `figma-claude-bridge/${version}` };
 		// Use the Claude Code login (Pro/Max), never an API key that happens to be set.
 		delete env.ANTHROPIC_API_KEY;
@@ -117,11 +149,13 @@ export function createSession({ send, log, workDir, version, queryFn = sdkQuery 
 		const options = {
 			cwd: workDir,
 			env,
-			settingSources: [],
-			systemPrompt: systemPrompt(file),
+			// "user" loads the skills and plugins from the user's own Claude Code setup.
+			settingSources: useSkills ? ["user"] : [],
+			systemPrompt: systemPrompt(file, useSkills),
 			mcpServers: { figma: { type: "sdk", name: "figma", instance: buildMcpServer() } },
-			tools: ["ToolSearch"],
-			allowedTools: ["mcp__figma", "ToolSearch"],
+			tools: useSkills ? ["ToolSearch", "Skill", "Read", "Glob", "Grep"] : ["ToolSearch"],
+			allowedTools: useSkills ? ["mcp__figma", "ToolSearch", "Skill", "Read", "Glob", "Grep"] : ["mcp__figma", "ToolSearch"],
+			...(useSkills ? { skills: "all" } : {}),
 			permissionMode: "dontAsk",
 			includePartialMessages: true,
 			effort: settings.effort || "high",
@@ -153,6 +187,11 @@ export function createSession({ send, log, workDir, version, queryFn = sdkQuery 
 				log("session error", String(err?.stack || err));
 				// After a result the SDK can still throw the same error (e.g. "Not logged in"):
 				// the user has already seen it, so do not show it twice.
+				if (probe) {
+					clearTimeout(probe.timer);
+					probe = null;
+					chatQueued = false;
+				}
 				if (!turnDone) {
 					send({ type: "notice", level: "error", text: describeStartError(err) });
 					send({ type: "done", stopReason: "error" });
@@ -168,7 +207,27 @@ export function createSession({ send, log, workDir, version, queryFn = sdkQuery 
 		return true;
 	}
 
+	async function sendSkills() {
+		if (!q || settings.skills === false) return send({ type: "skills", skills: [] });
+		try {
+			const cmds = (await q.supportedCommands?.()) ?? [];
+			const skills = cmds
+				.filter((c) => !c.builtin && !/\(MCP\)$/.test(c.name))
+				.map((c) => ({ name: c.name, description: c.description ?? "", argumentHint: c.argumentHint ?? "" }))
+				.sort((a, b) => a.name.localeCompare(b.name));
+			send({ type: "skills", skills });
+		} catch (err) {
+			log("could not list skills", String(err));
+		}
+	}
+
 	function stopQuery() {
+		if (probe) {
+			clearTimeout(probe.timer);
+			probe = null;
+			chatQueued = false;
+		}
+		turnDone = true;
 		if (!q) return;
 		try {
 			input?.close();
@@ -179,6 +238,11 @@ export function createSession({ send, log, workDir, version, queryFn = sdkQuery 
 	}
 
 	function onSdkMessage(m) {
+		if (probe && m.type !== "system" && m.type !== "rate_limit_event") {
+			if (m.type === "assistant" && m.usage_report) probe.report = m.usage_report;
+			if (m.type === "result") endProbe();
+			return;
+		}
 		switch (m.type) {
 			case "system":
 				if (m.subtype === "init") {
@@ -186,6 +250,7 @@ export function createSession({ send, log, workDir, version, queryFn = sdkQuery 
 					const figma = (m.mcp_servers || []).find((s) => s.name === "figma");
 					log(`init: model ${m.model}, key source ${m.apiKeySource}, figma MCP ${figma?.status}`);
 					send({ type: "session", model: m.model, sessionId: m.session_id, mcpStatus: figma?.status ?? "unknown" });
+					sendSkills();
 					if (figma && figma.status !== "connected") send({ type: "notice", level: "warn", text: `Figma tools are not connected (${figma.status}).` });
 				}
 				break;
@@ -218,10 +283,13 @@ export function createSession({ send, log, workDir, version, queryFn = sdkQuery 
 				}
 				turnDone = true;
 				send({ type: "done", stopReason: m.subtype, usage: m.usage ?? null, durationMs: m.duration_ms ?? null });
+				// Refresh the plan meters after every reply (local command, costs nothing).
+				setTimeout(requestUsage, 300);
 				break;
 			case "rate_limit_event":
-				if (m.rate_limit_info?.status && m.rate_limit_info.status !== "allowed") {
-					send({ type: "notice", level: "warn", text: "Sắp chạm giới hạn sử dụng của gói Claude." });
+				if (m.rate_limit_info) {
+					lastRateLimit = m.rate_limit_info;
+					send({ type: "rate_limit", info: m.rate_limit_info });
 				}
 				break;
 			default:
@@ -238,6 +306,8 @@ export function createSession({ send, log, workDir, version, queryFn = sdkQuery 
 					if (msg.settings) settings = { ...settings, ...msg.settings };
 					log(`plugin connected: "${file?.fileName ?? "?"}", ${tools.length} tools`);
 					send({ type: "hello_ack", version, tools: tools.length });
+					if (lastRateLimit) send({ type: "rate_limit", info: lastRateLimit });
+					requestUsage();
 					break;
 				case "file":
 					file = msg.file ?? file;
@@ -246,16 +316,31 @@ export function createSession({ send, log, workDir, version, queryFn = sdkQuery 
 					const before = settings;
 					settings = { ...settings, ...(msg.settings ?? {}) };
 					if (q && before.model !== settings.model) await q.setModel?.(settings.model || undefined);
-					if (q && (before.effort !== settings.effort || before.showThinking !== settings.showThinking)) {
+					if (q && (before.effort !== settings.effort || before.showThinking !== settings.showThinking || before.skills !== settings.skills)) {
 						// Effort and thinking are set at launch: continue the same conversation in a new process.
 						stopQuery();
 					}
 					break;
 				}
+				case "usage":
+					requestUsage();
+					break;
+				case "skills":
+					if (!q) start();
+					else sendSkills();
+					break;
 				case "chat": {
+					if (probe) chatQueued = true;
 					if (!q && !start()) break;
 					const content = [];
 					for (const img of msg.images ?? []) content.push({ type: "image", source: { type: "base64", media_type: img.mediaType, data: img.data } });
+					for (const f of msg.files ?? []) {
+						if (f.kind === "image") content.push({ type: "image", source: { type: "base64", media_type: f.mediaType, data: f.data } });
+						else if (f.kind === "pdf") content.push({ type: "document", title: f.name, source: { type: "base64", media_type: "application/pdf", data: f.data } });
+						else if (f.kind === "text") content.push({ type: "document", title: f.name, source: { type: "text", media_type: "text/plain", data: f.data } });
+					}
+					const skillNames = (msg.skills ?? []).filter((x) => typeof x === "string" && /^[\w:.-]+$/.test(x));
+					if (skillNames.length) content.push({ type: "text", text: `Dùng skill: ${skillNames.join(", ")}. Load each with the Skill tool before you start.` });
 					content.push({ type: "text", text: msg.text ?? "" });
 					turnDone = false;
 					input.push({

@@ -30,7 +30,11 @@ Chọn layer trên canvas rồi gõ yêu cầu, ví dụ:
 - "Kiểm tra accessibility của frame đang chọn"
 - "Chụp màn hình rồi nói xem chỗ nào chưa ổn"
 
-Mỗi lượt gửi kèm tên page và danh sách layer đang chọn (hiện ở chip ◆ trên đầu), nên không cần mô tả lại. Có thể dán ảnh (Ctrl+V) vào ô chat. Nút **Dừng** dừng giữa chừng, **＋** mở cuộc chat mới, **⚒** xem danh sách tool.
+Mỗi lượt gửi kèm tên page và danh sách layer đang chọn (hiện ở chip ◆ trên đầu), nên không cần mô tả lại. Nút **Dừng** dừng giữa chừng, **＋** mở cuộc chat mới, **⚒** xem danh sách tool.
+
+- **Gán tệp (📎):** đính kèm ảnh (PNG, JPG, GIF, WebP; ảnh quá 5 MB tự thu nhỏ), PDF (tối đa 30 MB) và file chữ/code (md, txt, csv, json, html, css, js, ts…, tối đa 1 MB). Kéo thả vào khung chat hoặc dán (Ctrl+V) cũng được.
+- **Gán skill (✦):** chọn một hay nhiều skill đã cài trong Claude Code của bạn (`~/.claude/skills` và plugin đã cài). Claude nạp skill đó trước khi làm. Claude cũng tự dùng skill khi thấy hợp. Tắt trong ⚙ nếu không muốn.
+- **Giới hạn gói:** thanh dưới header hiện phần trăm đã dùng của phiên 5 giờ và của tuần, cùng giờ reset (lấy từ lệnh `/usage` của Claude Code, không tốn hạn mức). Bấm vào để xem đủ các mục, kể cả riêng Opus/Sonnet và dùng thêm. Vàng khi quá 80%, đỏ khi quá 95%; hết hạn mức thì nút Gửi khoá đến giờ reset. Tự cập nhật sau mỗi lượt chat, có nút ⟳ Làm mới.
 
 **Cài đặt (⚙):** model (mặc định theo Claude Code, hoặc Opus / Sonnet / Haiku / tên model tự nhập), mức effort, hiện tóm tắt suy nghĩ, và **Figma personal access token** (không bắt buộc, chỉ cho các tool đọc Figma REST API: comment, lịch sử version, thư viện đã publish; tạo trong Figma › Settings › Security › Personal access tokens). Mức dùng tính vào hạn mức gói Claude của bạn, như khi dùng Claude Code.
 
@@ -46,7 +50,7 @@ Figma plugin                                   Cầu nối trên máy (bridge/, 
   figma.* Plugin API
 ```
 
-- **Cầu nối** (`bridge/server.mjs`, `bridge/session.mjs`) chạy Claude Code qua [Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk/overview) và dùng đăng nhập sẵn có của Claude Code; nó cố ý bỏ `ANTHROPIC_API_KEY` khỏi môi trường để không bao giờ tính tiền API. Claude Code chỉ được dùng tool Figma (`mcp__figma__*`) và ToolSearch: không đọc, sửa file trên ổ đĩa, không chạy lệnh. ToolSearch giúp Claude chỉ nạp tool cần dùng thay vì cả 141 tool.
+- **Cầu nối** (`bridge/server.mjs`, `bridge/session.mjs`) chạy Claude Code qua [Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk/overview) và dùng đăng nhập sẵn có của Claude Code; nó cố ý bỏ `ANTHROPIC_API_KEY` khỏi môi trường để không bao giờ tính tiền API. Claude Code chỉ được dùng tool Figma (`mcp__figma__*`), ToolSearch, và (khi bật skill) Skill cùng Read/Glob/Grep để đọc file của skill: không sửa file trên ổ đĩa, không chạy lệnh. ToolSearch giúp Claude chỉ nạp tool cần dùng thay vì cả 141 tool.
 - Cầu nối chỉ nghe trên `127.0.0.1`/`::1` và chỉ nhận kết nối từ plugin Figma. Log ở `%USERPROFILE%\.figma-claude-bridge\bridge.log`.
 - **Code tool là code gốc của Console MCP**, đặt trong `vendor/figma-console-mcp/` (MIT). `src/ui/tool-host.ts` dựng một `McpServer` giả để gom các lần đăng ký tool (tên, mô tả, schema, handler), và một "WebSocket server" giả chuyển từng lệnh sang main thread bằng `postMessage`. Main thread chính là `code.js` của Desktop Bridge.
 - `scripts/build.mjs` tách lớp lệnh của `ui.html` gốc và nhóm tool design system viết inline trong `src/local.ts`, rồi bundle tất cả bằng esbuild thành một `dist/ui.html`.

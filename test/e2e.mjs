@@ -51,16 +51,40 @@ const { createSession } = await import("../bridge/session.mjs");
 
 const captured = { users: [], options: null, toolCount: 0, result: null, hello: null };
 const se = (event) => ({ type: "stream_event", parent_tool_use_id: null, event });
+const resetIso = new Date(Date.now() + 2 * 3600_000).toISOString();
+const usageReport = {
+	session: { total_cost_usd: 0 },
+	rate_limits: {
+		limits: [
+			{ kind: "session", group: "session", percent: 42, resets_at: resetIso, severity: "normal", is_active: true },
+			{ kind: "weekly_all", group: "weekly", percent: 86, resets_at: new Date(Date.now() + 3 * 86400_000).toISOString(), severity: "warning", is_active: false },
+			{ kind: "weekly_scoped", group: "weekly", percent: 12, resets_at: null, scope: { model: { display_name: "Opus" } }, severity: "normal", is_active: false },
+		],
+		extra_usage: null,
+	},
+};
+captured.usageProbes = 0;
+let rateLimitNext = null;
 function fakeQuery({ prompt, options }) {
 	captured.options = options;
-	return (async function* () {
+	const gen = (async function* () {
 		const client = new Client({ name: "fake-claude-code", version: "1.0.0" });
 		const [a, b] = InMemoryTransport.createLinkedPair();
 		await options.mcpServers.figma.instance.connect(a);
 		await client.connect(b);
 		yield { type: "system", subtype: "init", session_id: "sess_1", model: "claude-test", apiKeySource: "none", mcp_servers: [{ name: "figma", status: "connected" }] };
 		for await (const user of prompt) {
+			if (user.message.content === "/usage") {
+				captured.usageProbes++;
+				yield { type: "assistant", message: { role: "assistant", model: "<synthetic>", content: [{ type: "text", text: "usage" }] }, usage_report: usageReport };
+				yield { type: "result", subtype: "success", usage: {}, duration_ms: 1 };
+				continue;
+			}
 			captured.users.push(user);
+			if (rateLimitNext) {
+				yield { type: "rate_limit_event", rate_limit_info: rateLimitNext };
+				rateLimitNext = null;
+			}
 			yield se({ type: "message_start" });
 			yield se({ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } });
 			yield se({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Let me look at your selection." } });
@@ -73,6 +97,13 @@ function fakeQuery({ prompt, options }) {
 			yield { type: "result", subtype: "success", usage: { input_tokens: 10, output_tokens: 20 }, duration_ms: 5 };
 		}
 	})();
+	gen.supportedCommands = async () => [
+		{ name: "compact", description: "built in", argumentHint: "", builtin: true },
+		{ name: "brand-guidelines", description: "Apply the brand colors and type", argumentHint: "" },
+		{ name: "figma-use", description: "How to use the Figma Plugin API", argumentHint: "" },
+	];
+	gen.interrupt = async () => {};
+	return gen;
 }
 const bridgeLog = [];
 let wss;
@@ -150,6 +181,52 @@ const userText = JSON.stringify(captured.users[0]?.message?.content ?? "");
 check(userText.includes("<figma_context>") && userText.includes("Card"), "selection context in user turn");
 check(!captured.options?.env?.ANTHROPIC_API_KEY, "no API key passed to Claude Code");
 check(captured.options?.allowedTools?.includes("mcp__figma") && captured.options?.permissionMode === "dontAsk", "only Figma tools allowed");
+
+// Plan usage meter: filled from /usage when the plugin connects, and after each reply.
+await f.locator(".usage-summary").waitFor({ timeout: 10000 });
+const summary = await f.locator(".usage-summary").innerText();
+check(/5 giờ/.test(summary) && /42%/.test(summary) && /86%/.test(summary), "usage bar shows session and weekly meters", JSON.stringify(summary));
+check(await f.locator(".usage-alert.warn").count() === 1, "warning shown above 80%");
+await f.locator(".usage-summary").click();
+check((await f.locator(".usage-detail .u-row").count()) === 3 && /Opus/.test(await f.locator(".usage-detail").innerText()), "usage details list every meter");
+for (let i = 0; i < 30 && captured.usageProbes < 2; i++) await new Promise((r) => setTimeout(r, 100));
+check(captured.usageProbes >= 2, "usage refreshed after the reply", `(${captured.usageProbes})`);
+
+// Attach a skill and files, then send.
+await f.locator("#btn-skill").click();
+await f.locator(".sp-item").first().waitFor({ timeout: 5000 });
+const skillNames = await f.locator(".sp-item b").allInnerTexts();
+check(skillNames.length === 2 && !skillNames.join().includes("compact"), "skill picker lists user skills, not built-in commands", JSON.stringify(skillNames));
+await f.locator('.sp-item[data-name="brand-guidelines"]').click();
+await f.locator(".sp-close").click();
+const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
+await f.locator("#file-input").setInputFiles([
+	{ name: "brief.md", mimeType: "text/markdown", buffer: Buffer.from("# Brief\nPrimary color is teal.") },
+	{ name: "ref.png", mimeType: "image/png", buffer: png },
+	{ name: "spec.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4 fake") },
+	{ name: "tool.exe", mimeType: "application/octet-stream", buffer: Buffer.from("MZ") },
+]);
+await f.locator(".attachments .chip.file").nth(1).waitFor({ timeout: 5000 });
+check((await f.locator(".attachments .chip").count()) === 3 && (await f.locator(".attachments .att img").count()) === 1, "skill, file and image chips in the composer");
+check(await f.locator(".notice.warn", { hasText: "tool.exe" }).count() === 1, "unsupported file type refused");
+await f.locator("#input").fill("Làm theo brief");
+await f.locator("#input").press("Enter");
+await f.locator(".msg.user .chip.skill").waitFor({ timeout: 5000 });
+await f.locator("text=You selected").nth(1).waitFor({ timeout: 15000 });
+const turn = captured.users[1]?.message?.content ?? [];
+check(turn.some((b) => b.type === "document" && b.source.type === "text" && b.source.data.includes("teal") && b.title === "brief.md"), "text file sent as a document block");
+check(turn.some((b) => b.type === "document" && b.source.media_type === "application/pdf"), "PDF sent as a document block");
+check(turn.some((b) => b.type === "image" && b.source.media_type === "image/png"), "image sent");
+check(turn.some((b) => b.type === "text" && b.text.includes("brand-guidelines") && /Skill tool/.test(b.text)), "attached skill named in the turn");
+check(captured.options?.skills === "all" && captured.options?.settingSources?.includes("user") && captured.options?.allowedTools?.includes("Skill"), "Claude Code started with the user's skills");
+check(await f.locator(".attachments .chip").count() === 0, "composer cleared after sending");
+
+// Out of plan usage: the send button locks until the reset time.
+rateLimitNext = { status: "rejected", rateLimitType: "five_hour", resetsAt: Math.floor(Date.now() / 1000) + 3600 };
+await f.locator("#input").fill("thêm nữa");
+await f.locator("#input").press("Enter");
+await f.locator(".usage-alert.crit").waitFor({ timeout: 10000 });
+check(await f.locator("#btn-send").isDisabled(), "send locked when the plan limit is reached", await f.locator(".usage-alert.crit").innerText());
 
 // Stop button and a new chat do not break the connection.
 await f.locator("#btn-new").click();

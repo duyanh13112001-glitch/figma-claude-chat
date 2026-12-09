@@ -4,6 +4,8 @@
  * sends tool calls back; the tools run in this plugin.
  */
 import type { HostTool, ToolResult } from "./tool-host.js";
+import type { Attachment } from "./attachments.js";
+import type { UsageEvent, RateLimitInfo } from "./usage-meter.js";
 
 export const BRIDGE_URL = "ws://localhost:3923";
 
@@ -17,12 +19,16 @@ export type ChatEvent =
 	| { type: "tool_done"; id: string; name: string; result: ToolResult; ms: number }
 	| { type: "notice"; level: "info" | "warn" | "error"; text: string }
 	| { type: "session"; model: string; mcpStatus: string }
-	| { type: "done"; stopReason: string | null; usage?: any };
+	| { type: "done"; stopReason: string | null; usage?: any }
+	| ({ type: "usage" } & UsageEvent)
+	| { type: "rate_limit"; info: RateLimitInfo }
+	| { type: "skills"; skills: Array<{ name: string; description: string; argumentHint?: string }> };
 
 export interface BridgeSettings {
 	model: string;
 	effort: "low" | "medium" | "high" | "xhigh" | "max";
 	showThinking: boolean;
+	skills: boolean;
 }
 
 export class BridgeConnection {
@@ -132,10 +138,19 @@ export class BridgeConnection {
 		this.send({ type: "tool_result", id: callId, result: limitResult(result) });
 	}
 
-	chat(text: string, images: Array<{ data: string; mediaType: string }>) {
-		if (!this.send({ type: "chat", text, images })) return false;
+	chat(text: string, files: Attachment[], skills: string[]) {
+		const payload = files.map(({ kind, name, mediaType, data }) => ({ kind, name, mediaType, data }));
+		if (!this.send({ type: "chat", text, files: payload, skills })) return false;
 		this.busy = true;
 		return true;
+	}
+
+	requestUsage() {
+		this.send({ type: "usage" });
+	}
+
+	requestSkills() {
+		this.send({ type: "skills" });
 	}
 
 	stop() {
