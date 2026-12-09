@@ -17,6 +17,8 @@ Cần: Figma Desktop, Node.js 20 trở lên (nên dùng 22 LTS), Claude Code đ�
 
 Từ đó về sau không cần làm gì nữa: cầu nối tự chạy ngầm mỗi khi đăng nhập Windows (gần như không tốn CPU, RAM khi rảnh), mở Figma là dùng được. Figma không cho plugin tự mở khi bật app, nên vẫn mở plugin bằng menu Plugins; mẹo: **Ctrl+Alt+P** chạy lại plugin vừa dùng.
 
+**Tự cập nhật:** mỗi lần đăng nhập Windows, cầu nối kiểm tra GitHub và tự tải bản mới (git pull nếu thư mục là bản git clone, không thì tải zip; zip cần repo để public). Muốn cập nhật ngay: bấm đúp `bridge\update-windows.cmd`, rồi đóng và mở lại plugin trong Figma. Log ở `.figma-claude-bridge\update.log`.
+
 Gỡ tự khởi động: bấm đúp `bridge\uninstall-windows.cmd`. Xem trạng thái: `npm run status` trong thư mục `bridge`.
 
 macOS/Linux: trong `bridge/` chạy `npm install` rồi `npm run install-autostart` (macOS dùng LaunchAgent).

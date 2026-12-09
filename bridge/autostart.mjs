@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Start the bridge automatically when you sign in to Windows (or macOS), so it is
-// already waiting whenever you open Figma. It uses almost no CPU or memory while idle.
+// already waiting whenever you open Figma. On Windows it first updates the plugin
+// from GitHub (update.mjs) when there is a new version. It uses almost no CPU or memory while idle.
 //
 //   node autostart.mjs install     add to startup and start the bridge now
 //   node autostart.mjs uninstall   remove from startup and stop the bridge
@@ -19,7 +20,7 @@ const node = process.execPath;
 const PORT = Number(process.env.FIGMA_CLAUDE_PORT || 3923);
 const NAME = "figma-claude-bridge";
 
-function startupFile() {
+export function startupFile() {
 	if (process.platform === "win32") {
 		const appData = process.env.APPDATA || join(homedir(), "AppData", "Roaming");
 		return join(appData, "Microsoft", "Windows", "Start Menu", "Programs", "Startup", `${NAME}.vbs`);
@@ -28,11 +29,12 @@ function startupFile() {
 	return join(homedir(), ".config", "autostart", `${NAME}.desktop`);
 }
 
-function startupContent() {
+export function startupContent() {
 	if (process.platform === "win32") {
 		// VBScript doubles quotes inside strings; window style 0 = hidden, no console window.
 		const q = (s) => `""${s}""`;
-		return `' Starts the Claude bridge for Figma in the background (created by ${NAME}).\r\nCreateObject("WScript.Shell").Run "${q(node)} ${q(server)}", 0, False\r\n`;
+		// At sign-in: update from GitHub if there is a new version, then start the bridge.
+		return `' Updates and starts the Claude bridge for Figma in the background (created by ${NAME}).\r\nCreateObject("WScript.Shell").Run "${q(node)} ${q(join(here, "update.mjs"))} --quiet", 0, False\r\n`;
 	}
 	if (process.platform === "darwin") {
 		return `<?xml version="1.0" encoding="UTF-8"?>
@@ -109,4 +111,4 @@ async function main() {
 	}
 }
 
-main();
+if (process.argv[1] && fileURLToPath(import.meta.url) === (await import("node:path")).resolve(process.argv[1])) main();
